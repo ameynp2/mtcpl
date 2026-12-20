@@ -5,6 +5,7 @@ from frappe.utils import add_days, cint, get_datetime, getdate, today
 from hrms.hr.doctype.employee_checkin.employee_checkin import update_attendance_in_checkins
 
 from mtcpl.api.attendance_review import get_review_reason, get_settings
+from mtcpl.overrides.leave_application import get_approved_short_leave
 
 STATUS_RANK = {"Absent": 0, "Half Day": 1, "Present": 2}
 
@@ -156,6 +157,17 @@ def refresh_draft(attendance, employee, shift, shift_start, dry_run):
 		# HR already edited the draft; only the hours and punches follow the late check-ins
 		for fieldname in ("status", "half_day_status", "custom_review_reason", "custom_needs_review"):
 			values.pop(fieldname)
+
+	short_leave, short_leave_hours = get_approved_short_leave(employee, getdate(shift_start))
+	if short_leave:
+		values.update(
+			{
+				"custom_short_leave_applied": 1,
+				"custom_short_leave_hours": short_leave_hours,
+				"custom_short_leave_source": "Manual",
+				"custom_short_leave_application": short_leave,
+			}
+		)
 
 	frappe.db.set_value("Attendance", attendance.name, values)
 	names = [log.name for log in logs]

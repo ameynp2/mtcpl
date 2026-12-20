@@ -250,6 +250,7 @@ boot_session = "mtcpl.api.employee_dashboard.set_landing_page"
 override_doctype_class = {
 	"Leave Application": "mtcpl.overrides.leave_application.CustomLeaveApplication",
 	"Shift Type": "mtcpl.overrides.shift_type.CustomShiftType",
+	"Attendance": "mtcpl.overrides.attendance.CustomAttendance",
 }
 
 doctype_js = {"Leave Application": "public/js/leave_application.js"}

@@ -1,7 +1,7 @@
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, get_first_day, get_last_day, get_time, getdate
-from hrms.hr.doctype.leave_application.leave_application import LeaveApplication
+from frappe.utils import cint, flt, get_first_day, get_last_day, getdate
+from hrms.hr.doctype.leave_application.leave_application import LeaveApplication, get_leave_balance_on
 
 SHORT_LEAVE = "Short Leave"
 # unit of the Short Leave balance is hours: 2 hours per month, taken as 1 or 2 hours together
@@ -28,11 +28,6 @@ def is_short_leave_half_day_pair(leave, other):
 	return (is_short_leave(leave) and is_half_day_leave(other)) or (
 		is_half_day_leave(leave) and is_short_leave(other)
 	)
-
-
-def time_to_hours(value):
-	value = get_time(value)
-	return value.hour + value.minute / 60 + value.second / 3600
 
 
 def get_monthly_short_leave_hours():
@@ -62,8 +57,15 @@ def get_approved_short_leave(employee, date):
 	return leave.name, flt(leave.custom_short_leave_hours) or flt(leave.total_leave_days)
 
 
+def get_full_day_tolerance_hours():
+	"""Attendance Review's full-day tolerance, in hours (0 when review is off)."""
+	from mtcpl.api.attendance_review import get_settings, is_review_enabled
+
+	return cint(get_settings().full_day_tolerance_minutes) / 60 if is_review_enabled() else 0
+
+
 def get_status_for_hours(shift, working_hours):
-	"""Same Absent / Half Day / Present thresholds Shift Type uses for auto attendance."""
+	"""Same Absent / Half Day / Present thresholds (and tolerance) Shift Type uses for auto attendance."""
 	absent_threshold, half_day_threshold = frappe.db.get_value(
 		"Shift Type",
 		shift,
@@ -71,7 +73,7 @@ def get_status_for_hours(shift, working_hours):
 	)
 	if absent_threshold and working_hours < absent_threshold:
 		return "Absent"
-	if half_day_threshold and working_hours < half_day_threshold:
+	if half_day_threshold and working_hours + get_full_day_tolerance_hours() < half_day_threshold:
 		return "Half Day"
 	return "Present"
 
@@ -124,21 +126,15 @@ class CustomLeaveApplication(LeaveApplication):
 		if cint(self.half_day):
 			frappe.throw(_("Short Leave cannot be combined with Half Day in the same application."))
 
-		if not (self.custom_short_leave_from_time and self.custom_short_leave_to_time):
-			frappe.throw(_("Please enter the From Time and To Time of the Short Leave."))
-
-		hours = round(
-			time_to_hours(self.custom_short_leave_to_time) - time_to_hours(self.custom_short_leave_from_time),
-			2,
-		)
-		if hours <= 0:
-			frappe.throw(_("Short Leave To Time must be after From Time."))
+		hours = flt(self.custom_short_leave_hours)
+		if hours < 1 or hours != int(hours):
+			frappe.throw(_("Short Leave hours must be a whole number, such as 1 or 2."))
 
 		limit = get_monthly_short_leave_hours()
 		if hours > limit:
 			frappe.throw(_("A Short Leave cannot be longer than {0} hours.").format(limit))
 
-		self.custom_short_leave_hours = hours
+		self.custom_short_leave_hours = int(hours)
 		self.validate_monthly_short_leave_hours(hours, limit)
 
 	def validate_monthly_short_leave_hours(self, hours, limit):
@@ -172,9 +168,32 @@ class CustomLeaveApplication(LeaveApplication):
 	def validate_balance_leaves(self):
 		super().validate_balance_leaves()
 
-		# the standard check counts the day; Short Leave consumes its hours from the balance instead
-		if self.leave_type == SHORT_LEAVE and flt(self.custom_short_leave_hours):
-			self.total_leave_days = flt(self.custom_short_leave_hours)
+		if self.leave_type != SHORT_LEAVE or not flt(self.custom_short_leave_hours):
+			return
+
+		# the standard check counts the day (1); a Short Leave consumes its hours from the balance
+		hours = flt(self.custom_short_leave_hours)
+		self.total_leave_days = hours
+		if self.status == "Rejected":
+			return
+
+		balance = get_leave_balance_on(
+			self.employee,
+			self.leave_type,
+			self.from_date,
+			self.to_date,
+			consider_all_leaves_in_the_allocation_period=True,
+			for_consumption=True,
+			leave_application=None if self.is_new() else self.name,
+		).get("leave_balance_for_consumption")
+
+		if flt(balance) < hours and not frappe.db.get_value("Leave Type", SHORT_LEAVE, "allow_negative"):
+			frappe.throw(
+				_("Insufficient Short Leave balance: {0} hours available, {1} requested.").format(
+					flt(balance), hours
+				),
+				title=_("Insufficient Leave Balance"),
+			)
 
 	def get_overlapping_leave_applications(self):
 		return frappe.get_all(
