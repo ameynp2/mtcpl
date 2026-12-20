@@ -33,10 +33,18 @@ def get_session_employee():
 def set_landing_page(bootinfo):
 	"""Boot info for the Employee Dashboard: a navbar button for every employee, and a
 	once-per-login redirect when enabled. The Administrator user gets neither."""
-	if frappe.session.user in ("Guest", "Administrator") or not get_session_employee():
+	from mtcpl.api.hr_dashboard import is_hr_user
+
+	if frappe.session.user in ("Guest", "Administrator"):
+		return
+
+	is_hr = is_hr_user()
+	if not (get_session_employee() or is_hr):
 		return
 
 	bootinfo.mtcpl_dashboard = "employee-dashboard"
+	bootinfo.mtcpl_is_hr = is_hr
+	bootinfo.mtcpl_has_employee = bool(get_session_employee())
 
 	# a settings page saved before this field existed has no stored value; that means the default (on)
 	stored = frappe.db.sql(

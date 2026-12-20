@@ -4,11 +4,44 @@ frappe.pages["employee-dashboard"].on_page_load = function (wrapper) {
 		title: __("My Dashboard"),
 		single_column: true,
 	});
-	wrapper.employee_dashboard = new EmployeeDashboard(page);
+	const is_hr = !!frappe.boot.mtcpl_is_hr;
+	const $root = $(`<div></div>`).appendTo(page.main);
+	let $personal = $root;
+	let $hr = null;
+	if (is_hr) {
+		$root.html(`
+			<ul class="nav nav-tabs ed-tabs">
+				<li class="nav-item"><a class="nav-link" data-tab="personal" href="#">${__("My Dashboard")}</a></li>
+				<li class="nav-item"><a class="nav-link" data-tab="hr" href="#">${__("All Employees")}</a></li>
+			</ul>
+			<div class="ed-tab-personal"></div><div class="ed-tab-hr"></div>`);
+		$personal = $root.find(".ed-tab-personal");
+		$hr = $root.find(".ed-tab-hr");
+	}
+	wrapper.employee_dashboard = new EmployeeDashboard(page, $personal);
+	if (is_hr) {
+		wrapper.hr_dashboard = new HRDashboard($hr);
+		wrapper.show_tab = (tab) => {
+			$root.find(".ed-tabs .nav-link").removeClass("active").filter(`[data-tab=${tab}]`).addClass("active");
+			$personal.toggle(tab === "personal");
+			$hr.toggle(tab === "hr");
+			wrapper.active_tab = tab;
+			(tab === "hr" ? wrapper.hr_dashboard : wrapper.employee_dashboard).load();
+		};
+		$root.find(".ed-tabs .nav-link").on("click", (e) => {
+			e.preventDefault();
+			wrapper.show_tab($(e.currentTarget).data("tab"));
+		});
+		wrapper.active_tab = frappe.boot.mtcpl_has_employee ? "personal" : "hr";
+	}
 };
 
 frappe.pages["employee-dashboard"].on_page_show = function (wrapper) {
-	wrapper.employee_dashboard && wrapper.employee_dashboard.load();
+	if (wrapper.show_tab) {
+		wrapper.show_tab(wrapper.active_tab);
+	} else {
+		wrapper.employee_dashboard && wrapper.employee_dashboard.load();
+	}
 };
 
 const STATUS_CLASS = {
@@ -20,14 +53,14 @@ const STATUS_CLASS = {
 };
 
 class EmployeeDashboard {
-	constructor(page) {
+	constructor(page, $parent) {
 		this.page = page;
 		const now = new Date();
 		this.year = now.getFullYear();
 		this.month = now.getMonth() + 1;
 		this.data = null;
 		this.selected = null;
-		this.$body = $(`<div class="ed-root"></div>`).appendTo(page.main);
+		this.$body = $(`<div class="ed-root"></div>`).appendTo($parent);
 		this.add_style();
 		page.set_secondary_action(__("Refresh"), () => this.load(), "refresh");
 		page.set_primary_action(__("ERP Workspace"), () => frappe.set_route("Workspaces"), "organization");
@@ -306,6 +339,406 @@ class EmployeeDashboard {
 			.ed-holiday .ed-daylabel{color:var(--orange-700,#b45309);font-weight:500}
 			.ed-pending{background:var(--bg-purple,#efe8fa);border-style:dashed}
 			i.ed-present,i.ed-absent,i.ed-half,i.ed-leave,i.ed-holiday,i.ed-pending{border:1px solid var(--border-color)}
+		</style>`).appendTo("head");
+	}
+}
+
+
+const HR_CELL = {
+	Present: ["P", "ed-present"],
+	"Work From Home": ["W", "ed-present"],
+	Absent: ["A", "ed-absent"],
+	"Half Day": ["H", "ed-half"],
+	"On Leave": ["L", "ed-leave"],
+	Holiday: ["•", "ed-holiday"],
+	"Pending review": ["R", "ed-pending"],
+};
+
+const HR_STATE_CLASS = {
+	Present: "ed-present",
+	"Work From Home": "ed-present",
+	"Checked in": "ed-present",
+	Absent: "ed-absent",
+	"Not marked": "ed-absent",
+	"Half Day": "ed-half",
+	"On Leave": "ed-leave",
+	"Leave (pending approval)": "ed-leave",
+	Holiday: "ed-holiday",
+	"Pending review": "ed-pending",
+};
+
+class HRDashboard {
+	constructor($parent) {
+		const today = frappe.datetime.get_today();
+		this.view = "day";
+		this.f = { date: today, from: frappe.datetime.month_start(), to: today, employee: null, company: null, department: null, branch: null };
+		this.$root = $(`<div class="hd-root">
+			<div class="hd-filters"></div>
+			<ul class="nav nav-pills hd-views">
+				${[
+					["day", __("Day Overview")],
+					["range", __("Attendance Period")],
+					["leave", __("Leaves")],
+					["checkin", __("Check-ins")],
+				]
+					.map(([v, l]) => `<li class="nav-item"><a class="nav-link" href="#" data-view="${v}">${l}</a></li>`)
+					.join("")}
+			</ul>
+			<div class="hd-body"></div></div>`).appendTo($parent);
+		this.$body = this.$root.find(".hd-body");
+		this.add_style();
+		this.make_filters();
+		this.$root.find(".hd-views .nav-link").on("click", (e) => {
+			e.preventDefault();
+			this.view = $(e.currentTarget).data("view");
+			this.load();
+		});
+	}
+
+	make_filters() {
+		const $f = this.$root.find(".hd-filters");
+		this.controls = {};
+		const add = (name, df) => {
+			const $wrap = $(`<div class="hd-filter"></div>`).appendTo($f);
+			this.controls[name] = frappe.ui.form.make_control({
+				parent: $wrap,
+				df: { ...df, fieldname: name, change: () => this.on_filter_change(name) },
+				render_input: true,
+			});
+			if (df.default) this.controls[name].set_value(df.default);
+		};
+		add("date", { fieldtype: "Date", label: __("Date"), default: this.f.date });
+		add("from", { fieldtype: "Date", label: __("From Date"), default: this.f.from });
+		add("to", { fieldtype: "Date", label: __("To Date"), default: this.f.to });
+		add("company", { fieldtype: "Link", options: "Company", label: __("Company") });
+		add("department", { fieldtype: "Link", options: "Department", label: __("Department") });
+		add("branch", { fieldtype: "Link", options: "Branch", label: __("Branch") });
+		add("employee", { fieldtype: "Link", options: "Employee", label: __("Employee") });
+	}
+
+	on_filter_change(name) {
+		if (!this.ready) return;
+		const value = this.controls[name].get_value() || null;
+		if (this.f[name] === value) return;
+		this.f[name] = value;
+		this.load();
+	}
+
+	filters() {
+		const { company, department, branch } = this.f;
+		return { company, department, branch };
+	}
+
+	load() {
+		this.ready = true;
+		const v = this.view;
+		this.$root.find(".hd-views .nav-link").removeClass("active").filter(`[data-view=${v}]`).addClass("active");
+		const show = { day: ["date"], range: ["from", "to"], leave: ["from", "to"], checkin: ["date", "employee"] }[v];
+		for (const name of ["date", "from", "to", "employee"]) {
+			$(this.controls[name].wrapper).closest(".hd-filter").toggle(show.includes(name));
+		}
+		this.$body.html(`<div class="ed-muted">${__("Loading...")}</div>`);
+		const method = {
+			day: "get_day_overview",
+			range: "get_range_summary",
+			leave: "get_leave_overview",
+			checkin: "get_checkins",
+		}[v];
+		const args = { ...this.filters() };
+		if (v === "day" || v === "checkin") args.date = this.f.date;
+		if (v === "range" || v === "leave") {
+			args.from_date = this.f.from;
+			args.to_date = this.f.to;
+		}
+		if (v === "checkin") args.employee = this.f.employee;
+		frappe.call({
+			method: `mtcpl.api.hr_dashboard.${method}`,
+			args,
+			callback: (r) => {
+				if (v !== this.view) return;
+				this.$body.html(this[`${v}_html`](r.message));
+				this.bind_body();
+			},
+		});
+	}
+
+	esc(value) {
+		return frappe.utils.escape_html(value == null ? "" : String(value));
+	}
+
+	time_of(value) {
+		return value ? frappe.datetime.str_to_user(value).split(" ").slice(1).join(" ") : "—";
+	}
+
+	emp_link(row) {
+		return `<a href="/app/employee/${encodeURIComponent(row.employee)}">${this.esc(row.employee_name)}</a>
+			<div class="ed-muted">${this.esc(row.department || "")}</div>`;
+	}
+
+	// Tables are built once per load; search, status filter and paging redraw only the table.
+	table(id, head, rows, empty, opts = {}) {
+		const old = this.tables && this.tables[id];
+		this.tables = this.tables || {};
+		this.tables[id] = {
+			head,
+			rows,
+			empty,
+			opts,
+			page: 1,
+			q: old ? old.q : "",
+			state: old ? old.state : "",
+			size: old ? old.size : 25,
+		};
+		return `<div class="hd-table-wrap" data-table="${id}">${this.table_html(id)}</div>`;
+	}
+
+	table_html(id) {
+		const t = this.tables[id];
+		const q = t.q.trim().toLowerCase();
+		const rows = t.rows.filter((r) => (!q || r.text.includes(q)) && (!t.state || r.state === t.state));
+		const pages = Math.max(1, Math.ceil(rows.length / t.size));
+		t.page = Math.min(t.page, pages);
+		const shown = rows.slice((t.page - 1) * t.size, t.page * t.size);
+
+		const states = t.opts.states
+			? `<select class="form-control input-xs hd-state"><option value="">${__("All statuses")}</option>${t.opts.states
+					.map((x) => `<option value="${this.esc(x)}" ${x === t.state ? "selected" : ""}>${this.esc(__(x))}</option>`)
+					.join("")}</select>`
+			: "";
+		const toolbar = `<div class="hd-toolbar">
+			<input type="search" class="form-control input-xs hd-q" placeholder="${__("Search employee")}" value="${this.esc(t.q)}">
+			${states}<span class="ed-muted hd-count">${rows.length} ${__("of")} ${t.rows.length}</span></div>`;
+
+		const from = rows.length ? (t.page - 1) * t.size + 1 : 0;
+		const pager = `<div class="hd-pager"><span class="ed-muted">${from}–${from ? from + shown.length - 1 : 0} ${__("of")} ${rows.length}</span>
+			<select class="form-control input-xs hd-size">${[10, 25, 50, 100]
+				.map((n) => `<option ${n === t.size ? "selected" : ""}>${n}</option>`)
+				.join("")}</select>
+			<button class="btn btn-xs btn-default hd-prev" ${t.page <= 1 ? "disabled" : ""}>‹</button>
+			<span>${t.page} / ${pages}</span>
+			<button class="btn btn-xs btn-default hd-next" ${t.page >= pages ? "disabled" : ""}>›</button></div>`;
+
+		const body = shown.length
+			? `<table class="table table-sm hd-table ${t.opts.cls || ""}"><thead><tr>${t.head.join("")}</tr></thead><tbody>${shown
+					.map((r) => r.html)
+					.join("")}</tbody></table>`
+			: `<div class="ed-muted hd-empty">${rows.length || t.rows.length ? __("No matching employees") : t.empty}</div>`;
+		return `<div class="ed-card">${t.opts.note || ""}${toolbar}<div class="hd-scroll">${body}</div>${pager}</div>`;
+	}
+
+	redraw(id) {
+		const $wrap = this.$body.find(`.hd-table-wrap[data-table="${id}"]`);
+		const had_focus = $wrap.find(".hd-q").is(":focus");
+		$wrap.html(this.table_html(id));
+		if (had_focus) {
+			const $q = $wrap.find(".hd-q").focus();
+			$q[0].setSelectionRange(this.tables[id].q.length, this.tables[id].q.length);
+		}
+	}
+
+	row(emp, html, state) {
+		return { html, state: state || "", text: `${emp.employee_name} ${emp.employee} ${emp.department || ""}`.toLowerCase() };
+	}
+
+	th(label) {
+		return `<th>${label}</th>`;
+	}
+
+	day_html(d) {
+		const c = d.counts || {};
+		const card = (label, key, cls) =>
+			`<div class="hd-stat ${cls || ""} ${this.tables && this.tables.day && this.tables.day.state === key ? "hd-active" : ""}" data-state="${key}"><div class="hd-num">${c[key] || 0}</div><div class="ed-muted">${label}</div></div>`;
+		const cards = `<div class="hd-stats">
+			${card(__("Employees"), "Total")}${card(__("Present"), "Present", "ed-present")}${card(__("Absent"), "Absent", "ed-absent")}
+			${card(__("Half Day"), "Half Day", "ed-half")}${card(__("On Leave"), "On Leave", "ed-leave")}
+			${card(__("Short Leave"), "Short Leave", "ed-leave")}${card(__("Checked in, no attendance"), "Checked in", "ed-present")}
+			${card(__("Pending review"), "Pending review", "ed-pending")}${card(__("Not marked"), "Not marked", "ed-absent")}
+			${card(__("Leave approvals pending"), "Pending leave approvals")}</div>`;
+		const rows = d.rows.map((r) =>
+			this.row(
+				r,
+				`<tr><td>${this.emp_link(r)}</td>
+			<td><span class="hd-chip ${HR_STATE_CLASS[r.state] || ""}">${this.esc(r.state ? __(r.state) : "")}</span>
+				${r.leave_type ? `<div class="ed-muted">${this.esc(r.leave_type)}</div>` : ""}
+				${r.short_leave_hours ? `<div class="ed-muted">${__("Short Leave")} ${r.short_leave_hours}h</div>` : ""}
+				${r.review_reason ? `<div class="ed-muted">${this.esc(r.review_reason)}</div>` : ""}</td>
+			<td>${this.time_of(r.first_in)}</td><td>${this.time_of(r.last_out)}</td>
+			<td>${r.working_hours ? r.working_hours.toFixed(2) : "—"}</td>
+			<td>${r.late_entry ? __("Late") : ""} ${r.early_exit ? __("Early exit") : ""}</td>
+			<td>${r.punch_count ? `<a href="#" class="hd-punches" data-employee="${this.esc(r.employee)}">${r.punch_count}</a>` : "0"}</td></tr>`,
+				r.state
+			)
+		);
+		const states = [...new Set(d.rows.map((r) => r.state).filter(Boolean))];
+		return (
+			cards +
+			this.table(
+				"day",
+				[__("Employee"), __("Status"), __("First In"), __("Last Out"), __("Hours"), __("Flags"), __("Punches")].map(this.th),
+				rows,
+				__("No employees found"),
+				{ states }
+			)
+		);
+	}
+
+	range_html(d) {
+		const head = [`<th class="hd-sticky">${__("Employee")}</th>`]
+			.concat(d.dates.map((x) => `<th class="hd-dcell">${x.slice(8)}</th>`))
+			.concat(["P", "A", "H", "L", __("Late"), __("Hours"), __("SL h")].map((x) => `<th class="hd-dcell hd-total">${x}</th>`));
+		const rows = d.rows.map((r) => {
+			const cells = d.dates
+				.map((x) => {
+					const [letter, cls] = HR_CELL[r.days[x]] || ["", ""];
+					return `<td class="hd-dcell ${cls}" title="${this.esc(x + " " + (r.days[x] || ""))}">${letter}</td>`;
+				})
+				.join("");
+			const t = r.totals;
+			const totals = [t.Present, t.Absent, t["Half Day"], t["On Leave"], t.late, t.hours && t.hours.toFixed(1), t.short_leave_hours]
+				.map((v) => `<td class="hd-dcell hd-total">${v || ""}</td>`)
+				.join("");
+			return this.row(r, `<tr><td class="hd-sticky">${this.emp_link(r)}</td>${cells}${totals}</tr>`);
+		});
+		return this.table("range", head, rows, __("No employees found"), {
+			cls: "hd-grid",
+			note: `<div class="ed-muted hd-note">${__("P Present · A Absent · H Half Day · L Leave · • Holiday · R Pending review · SL h = Short Leave hours")}</div>`,
+		});
+	}
+
+	leave_html(d) {
+		const period = (l) =>
+			`${frappe.datetime.str_to_user(l.from_date)}${l.from_date !== l.to_date ? " → " + frappe.datetime.str_to_user(l.to_date) : ""}`;
+		const amount = (l) =>
+			l.leave_type === "Short Leave" && l.custom_short_leave_hours ? `${l.custom_short_leave_hours} ${__("h")}` : `${l.total_leave_days} ${__("d")}`;
+		const link = (l) => `<a href="/app/leave-application/${encodeURIComponent(l.name)}">${this.esc(l.leave_type)}</a>`;
+		const row = (l) =>
+			this.row(
+				l,
+				`<tr><td>${this.emp_link(l)}</td><td>${link(l)}</td><td>${period(l)}</td><td>${amount(l)}</td><td>${this.esc(__(l.status))}</td></tr>`
+			);
+		const head = [__("Employee"), __("Leave Type"), __("Period"), __("Amount"), __("Status")].map(this.th);
+		const types = d.leave_types;
+		const balance_rows = d.balances
+			.sort((a, b) => a.employee_name.localeCompare(b.employee_name))
+			.map((r) => {
+				const cells = types
+					.map((t) => {
+						const b = r.balances.find((x) => x.leave_type === t);
+						return `<td>${b ? `<b>${b.remaining}</b> <span class="ed-muted">/ ${b.total}${b.pending ? ` · ${b.pending} ${__("pending")}` : ""}</span>` : "—"}</td>`;
+					})
+					.join("");
+				return this.row(r, `<tr><td>${this.emp_link(r)}</td>${cells}</tr>`);
+			});
+		return `<div class="hd-section">${__("Pending Approval")} (${d.pending.length})</div>${this.table("pending", head, d.pending.map(row), __("Nothing pending"))}
+			<div class="hd-section">${__("Approved Leave in Period")} (${d.upcoming.length})</div>${this.table("upcoming", head, d.upcoming.map(row), __("No approved leave in this period"))}
+			<div class="hd-section">${__("Leave Balance")} <span class="ed-muted">${__("remaining / allocated, current allocation period")}</span></div>
+			${this.table("balance", [__("Employee"), ...types].map(this.th), balance_rows, __("No leave allocated"))}`;
+	}
+
+	checkin_html(d) {
+		const rows = d.rows.map((r) => {
+			const with_attendance = r.punches.find((p) => p.attendance);
+			return this.row(
+				r,
+				`<tr><td>${this.emp_link(r)}${r.issue ? `<div class="hd-issue">${this.esc(__(r.issue))}</div>` : ""}</td>
+			<td>${r.punches
+				.map(
+					(p) =>
+						`<span class="ed-pill ${p.log_type === "OUT" ? "ed-pill-out" : "ed-pill-in"}">${this.esc(p.log_type || "—")}</span> ${this.time_of(p.time)}${p.device_id ? ` <span class="ed-muted">${this.esc(p.device_id)}</span>` : ""}`
+				)
+				.join("<br>")}</td>
+			<td>${r.punches[0].shift ? this.esc(r.punches[0].shift) : ""}</td>
+			<td>${with_attendance ? `<a href="/app/attendance/${encodeURIComponent(with_attendance.attendance)}">${this.esc(with_attendance.attendance)}</a>` : "—"}</td></tr>`,
+				r.issue ? "Missing punch" : "Complete"
+			);
+		});
+		return this.table(
+			"checkin",
+			[__("Employee"), __("Punches"), __("Shift"), __("Attendance")].map(this.th),
+			rows,
+			__("No check-ins on this date"),
+			{ states: ["Missing punch", "Complete"] }
+		);
+	}
+
+	bind_body() {
+		const id = (el) => $(el).closest(".hd-table-wrap").data("table");
+		const table = (el) => this.tables[id(el)];
+		let timer;
+		this.$body
+			.off(".hd")
+			.on("input.hd", ".hd-q", (e) => {
+				clearTimeout(timer);
+				timer = setTimeout(() => {
+					const t = table(e.currentTarget);
+					t.q = e.currentTarget.value;
+					t.page = 1;
+					this.redraw(id(e.currentTarget));
+				}, 200);
+			})
+			.on("change.hd", ".hd-state", (e) => {
+				const t = table(e.currentTarget);
+				t.state = e.currentTarget.value;
+				t.page = 1;
+				this.redraw(id(e.currentTarget));
+			})
+			.on("change.hd", ".hd-size", (e) => {
+				const t = table(e.currentTarget);
+				t.size = cint(e.currentTarget.value);
+				t.page = 1;
+				this.redraw(id(e.currentTarget));
+			})
+			.on("click.hd", ".hd-prev, .hd-next", (e) => {
+				const t = table(e.currentTarget);
+				t.page += $(e.currentTarget).hasClass("hd-next") ? 1 : -1;
+				this.redraw(id(e.currentTarget));
+			})
+			.on("click.hd", ".hd-stat[data-state]", (e) => {
+				const state = $(e.currentTarget).data("state");
+				const t = this.tables.day;
+				if (!t || !(t.opts.states || []).includes(state)) return;
+				t.state = t.state === state ? "" : state;
+				t.page = 1;
+				this.$body.find(".hd-stat").removeClass("hd-active");
+				if (t.state) $(e.currentTarget).addClass("hd-active");
+				this.redraw("day");
+			})
+			.on("click.hd", ".hd-punches", (e) => {
+				e.preventDefault();
+				const employee = $(e.currentTarget).data("employee");
+				this.view = "checkin";
+				this.f.employee = employee;
+				this.controls.employee.set_value(employee);
+				this.load();
+			});
+	}
+
+	add_style() {
+		if ($("#hd-style").length) return;
+		$(`<style id="hd-style">
+			.ed-tabs{margin-bottom:16px}
+			.hd-filters{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:8px}
+			.hd-filter{min-width:150px}
+			.hd-views{margin:4px 0 14px}
+			.hd-stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-bottom:14px}
+			.hd-stat{border:1px solid var(--border-color);border-radius:var(--border-radius-md);padding:10px 12px;cursor:pointer}
+			.hd-stat.hd-active{box-shadow:0 0 0 2px var(--primary) inset}
+			.hd-num{font-size:24px;font-weight:600}
+			.hd-section{font-weight:600;margin:18px 0 8px}
+			.hd-scroll{overflow-x:auto}
+			.hd-toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 0}
+			.hd-toolbar .hd-q{max-width:240px}.hd-toolbar .hd-state{max-width:200px}
+			.hd-count{margin-left:auto}
+			.hd-pager{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:10px}
+			.hd-pager .hd-size{width:70px}
+			.hd-empty{padding:12px 0}
+			.hd-table{margin:0;font-size:var(--text-sm)}
+			.hd-table td,.hd-table th{vertical-align:top;white-space:nowrap}
+			.hd-chip{display:inline-block;border-radius:10px;padding:1px 8px;font-size:11px;font-weight:600}
+			.hd-issue{color:var(--red-600,#c0392b);font-size:var(--text-sm)}
+			.hd-grid .hd-dcell{text-align:center;min-width:26px;padding:4px 2px;font-size:11px}
+			.hd-grid .hd-total{background:var(--bg-light-gray);font-weight:600}
+			.hd-sticky{position:sticky;left:0;background:var(--card-bg);z-index:1;min-width:170px}
 		</style>`).appendTo("head");
 	}
 }
