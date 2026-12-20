@@ -22,7 +22,10 @@
   "column_break_pending",
   "payroll_check",
   "dashboard_section",
-  "employee_dashboard_as_landing_page"
+  "employee_dashboard_as_landing_page",
+  "comp_off_section",
+  "comp_off_expiry_days",
+  "comp_off_exclude_holidays"
  ],
  "fields": [
   {
@@ -153,6 +156,26 @@
    "fieldname": "employee_dashboard_as_landing_page",
    "fieldtype": "Check",
    "label": "Open My Dashboard After Login"
+  },
+  {
+   "fieldname": "comp_off_section",
+   "fieldtype": "Section Break",
+   "label": "Compensatory Off"
+  },
+  {
+   "default": "0",
+   "description": "A Compensatory Off expires this many days after the day worked, even when that is after the Leave Period ends. 0 keeps the standard HRMS behaviour (valid until the Leave Period ends). Use 2 or more.",
+   "fieldname": "comp_off_expiry_days",
+   "fieldtype": "Int",
+   "label": "Compensatory Off Expiry (Days)"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.comp_off_expiry_days > 0",
+   "description": "Count only working days: the employee's holidays and weekly offs are skipped when counting the expiry days.",
+   "fieldname": "comp_off_exclude_holidays",
+   "fieldtype": "Check",
+   "label": "Exclude Holidays from Expiry Days"
   }
  ],
  "index_web_pages_for_search": 1,
