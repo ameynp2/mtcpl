@@ -5,18 +5,13 @@ frappe.ui.form.on("Leave Application", {
 
 	leave_type(frm) {
 		set_short_leave_dates(frm);
-		update_short_leave_hours(frm);
 	},
 
 	from_date(frm) {
 		set_short_leave_dates(frm);
 	},
 
-	custom_short_leave_from_time(frm) {
-		update_short_leave_hours(frm);
-	},
-
-	custom_short_leave_to_time(frm) {
+	custom_short_leave_hours(frm) {
 		update_short_leave_hours(frm);
 	},
 });
@@ -32,19 +27,13 @@ function set_short_leave_dates(frm) {
 	}
 }
 
-// the server recalculates these on save, this only shows the hours while typing
+// the employee enters whole hours; total leave days follows the hours so the balance is in hours
 function update_short_leave_hours(frm) {
 	if (!is_short_leave(frm)) {
 		return;
 	}
 
-	const { custom_short_leave_from_time: from, custom_short_leave_to_time: to } = frm.doc;
-	if (!from || !to) {
-		return;
-	}
-
-	const hours = moment(to, "HH:mm:ss").diff(moment(from, "HH:mm:ss"), "minutes") / 60;
-	frm.set_value("custom_short_leave_hours", hours > 0 ? hours : 0);
+	const hours = cint(frm.doc.custom_short_leave_hours);
 	if (hours > 0) {
 		frm.set_value("total_leave_days", hours);
 	}

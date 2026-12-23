@@ -250,6 +250,9 @@ boot_session = "mtcpl.api.employee_dashboard.set_landing_page"
 override_doctype_class = {
 	"Leave Application": "mtcpl.overrides.leave_application.CustomLeaveApplication",
 	"Shift Type": "mtcpl.overrides.shift_type.CustomShiftType",
+	"Attendance": "mtcpl.overrides.attendance.CustomAttendance",
+	"Attendance Request": "mtcpl.overrides.attendance_request.CustomAttendanceRequest",
+	"Compensatory Leave Request": "mtcpl.overrides.compensatory_leave_request.CustomCompensatoryLeaveRequest",
 }
 
 doctype_js = {"Leave Application": "public/js/leave_application.js"}
@@ -292,6 +295,7 @@ fixtures = [
 					"Attendance-custom_short_leave_hours",
 					"Attendance-custom_short_leave_source",
 					"Attendance-custom_short_leave_application",
+					"Compensatory Leave Request-custom_expiry_date",
 					"Attendance-custom_needs_review",
 					"Attendance-custom_review_reason",
 				],

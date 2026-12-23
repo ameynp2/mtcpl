@@ -8,3 +8,5 @@ mtcpl.patches.v1_0.setup_short_leave
 mtcpl.patches.v1_0.short_leave_application_as_data
 mtcpl.patches.v1_0.short_leave_hours
 mtcpl.patches.v1_0.attendance_review_fields
+mtcpl.patches.v1_0.short_leave_whole_hours
+mtcpl.patches.v1_0.comp_off_expiry

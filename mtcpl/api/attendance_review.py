@@ -3,6 +3,8 @@ from frappe import _
 from frappe.utils import add_days, cint, flt, get_url_to_form, now_datetime
 from hrms.hr.doctype.employee_checkin.employee_checkin import update_attendance_in_checkins
 
+from mtcpl.overrides.leave_application import get_approved_short_leave
+
 
 def get_settings():
 	return frappe.get_cached_doc("MTCPL Settings")
@@ -55,6 +57,8 @@ def get_review_reason(logs, shift):
 def create_draft_attendance(shift, logs, reason):
 	"""Create the Attendance as a draft with HRMS's suggested status; HR confirms and submits it."""
 	status, hours, late_entry, early_exit, in_time, out_time = shift.get_attendance(logs)
+	# shift.get_attendance already counted an approved Short Leave towards the status; show it on the draft
+	short_leave, short_leave_hours = get_approved_short_leave(logs[0].employee, logs[0].shift_start.date())
 	attendance = frappe.get_doc(
 		{
 			"doctype": "Attendance",
@@ -70,6 +74,10 @@ def create_draft_attendance(shift, logs, reason):
 			"half_day_status": "Absent" if status == "Half Day" else None,
 			"custom_needs_review": 1,
 			"custom_review_reason": reason,
+			"custom_short_leave_applied": 1 if short_leave else 0,
+			"custom_short_leave_hours": short_leave_hours,
+			"custom_short_leave_source": "Manual" if short_leave else None,
+			"custom_short_leave_application": short_leave,
 		}
 	).insert()
 	update_attendance_in_checkins([log.name for log in logs], attendance.name)

@@ -1,17 +1,15 @@
 from itertools import groupby
 
 import frappe
-from frappe.utils import cint
 from hrms.hr.doctype.employee_checkin.employee_checkin import handle_attendance_exception
 from hrms.hr.doctype.shift_type.shift_type import ShiftType
 
 from mtcpl.api.attendance_review import (
 	create_draft_attendance,
 	get_review_reason,
-	get_settings,
 	is_review_enabled,
 )
-from mtcpl.overrides.leave_application import get_approved_short_leave
+from mtcpl.overrides.leave_application import get_approved_short_leave, get_full_day_tolerance_hours
 
 
 class CustomShiftType(ShiftType):
@@ -56,7 +54,7 @@ class CustomShiftType(ShiftType):
 		status, working_hours, late_entry, early_exit, in_time, out_time = super().get_attendance(logs)
 
 		_short_leave, hours = get_approved_short_leave(logs[0].employee, logs[0].shift_start.date())
-		tolerance = cint(get_settings().full_day_tolerance_minutes) / 60 if is_review_enabled() else 0
+		tolerance = get_full_day_tolerance_hours()
 		if hours or tolerance:
 			credited_hours = working_hours + hours
 			if (
